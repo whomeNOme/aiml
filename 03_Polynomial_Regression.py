@@ -1,9 +1,4 @@
-<h2>Polynomial regression by gradient descent</h2>
-<p><strong>Exam goal:</strong> fit degrees 0–9 to noisy sine data, report the coefficients and errors, and compare what the fitted curves do on new points.</p>
-<p>A straight line can only tilt. Adding powers gives it ways to bend without changing the gradient idea from <a href="lab-2.html">Lab 2</a>: for a fixed input, each weight still multiplies one fixed number. For example, at \(x=2\), the raw degree-2 features are \([1,2,4]\); weights \([1,-1,0.5]\) predict \(1-2+2=1\). If the target is 2, the residual is \(-1\) and its squared error is 1.</p>
-<h3>1–3. Generate, split, and inspect</h3>
-<p>Use one input \(x\) and one target \(y=\sin(x)+\epsilon\), with independent Gaussian noise of mean 0 and standard deviation 0.15 (variance 0.0225). Shuffle the indices before splitting because the inputs are originally sorted. We plot all points for the lab report; fitting and normalization use only the training rows.</p>
-@@code
+# %% 1. Generate and split noisy sine data
 # Use np as a short name for NumPy's array and math tools.
 import numpy as np
 # Use plt to create and display plots.
@@ -38,10 +33,8 @@ ax.legend()
 fig.tight_layout()
 # Display the finished scatter plot.
 plt.show()
-@@end
-<h3>4. Build and normalize the design matrix</h3>
-<p>First standardize the input to \(t=(x-\mu_x)/s_x\). Then standardize each nonconstant power: \(\phi_0=1\) and \(\phi_j=(t^j-\mu_j)/s_j\) for \(j=1,\dots,9\). All means and standard deviations are computed on training inputs only and reused for test points and plotting. The intercept stays a column of ones; scaling it would divide by zero. The target stays in its original units, so MSE is in squared target units.</p>
-@@code
+
+# %% 2. Build and normalize the power columns
 # Learn the input center and standard deviation from training rows only.
 x_mean, x_scale = x[train].mean(), x[train].std()
 # arange excludes 10, giving exponents 1 through 9.
@@ -76,13 +69,8 @@ print(f'Input mean = {x_mean:.6f}; input std = {x_scale:.6f}')
 for j, (mean, scale) in enumerate(zip(power_mean, power_scale), start=1):
     # Show the training statistics used to scale this power.
     print(f't^{j}: training mean = {mean:.6f}, training std = {scale:.6f}')
-@@end
-<h3>5–8. Derive the gradient, fit, and print coefficients</h3>
-<p>For degree \(M\), keep columns 0 through \(M\) and predict \(\hat y_i=\sum_{j=0}^M w_j\phi_j(x_i)\), or \(Aw\) for all rows. Minimize \(J(w)=\mathrm{MSE}/2=\frac{1}{2n}\sum_i(\hat y_i-y_i)^2\). Moving \(w_j\) moves prediction \(i\) at rate \(\phi_j(x_i)\); differentiating the squared residual therefore gives \(\partial J/\partial w_j=\frac1n\sum_i(\hat y_i-y_i)\phi_j(x_i)\). Subtract this gradient times the learning rate. MSE itself has the same minimizer; the half just cancels the 2 in the derivative.</p>
-<details><summary>Why the step is stable, yet higher degrees can converge slowly</summary>
-<p>We use \(1/k\) with \(k\) design columns (including the intercept). For a unit move in weight space, each row’s squared prediction change is at most the squared length of that row by Cauchy–Schwarz. The mean squared row length is \(k\), since each scaled column has mean square 1 and the intercept is always 1. So the curvature is at most \(k\) and the chosen step is conservative. Powers such as \(t^3\) and \(t^5\) still carry similar information, leaving some flat directions that learn slowly. An extra column cannot raise the exact minimum training MSE, but need not improve the loss reached in a fixed iteration budget.</p>
-</details>
-@@code
+
+# %% 3. Fit degrees 0 through 9
 # Define one error measure for both training and test predictions.
 def mse(actual, predicted):
     # Square each miss before averaging so opposite signs can't cancel.
@@ -128,11 +116,8 @@ for degree in range(10):
 
 # Start a new line to explain which feature each coefficient multiplies.
 print('\nw0 multiplies 1; wj multiplies standardized t^j for j >= 1.')
-@@end
-<p><strong>Checkpoint:</strong> degree 0 prints one coefficient; degree 9 prints ten. The intercept is the training target mean because all nonconstant training columns are centered. Do not plug these coefficients into raw powers of \(x\). In <code>t[:, None] ** powers</code>, <code>None</code> makes one row per input and NumPy combines each row with all nine exponents.</p>
-<h3>9. Show every fitted curve against the data</h3>
-<p>One figure, ten panels, identical axes. Compare each line against the same original scatter. Degree 0 is flat; degree 1 is straight. Look at how the later curves handle the bend and the edges.</p>
-@@code
+
+# %% 4. Plot all ten fitted curves
 # Predict at 400 ordered inputs so connected points trace a smooth curve.
 grid = np.linspace(x.min(), x.max(), 400)
 # Compute all nine powers once using the training scales.
@@ -159,9 +144,8 @@ fig.suptitle('Polynomial GD fits on the original noisy sine data')
 fig.tight_layout()
 # Display the ten fits together.
 plt.show()
-@@end
-<h3>10–11. Compare MSE and name the best and worst</h3>
-@@code
+
+# %% 5. Compare training and test errors
 # > right-aligns headings in fields 6, 11 and 11 characters wide.
 print(f'{"Degree":>6} {"Train MSE":>11} {"Test MSE":>11}')
 # Pair training and test errors and use their list index as the degree.
@@ -191,12 +175,3 @@ ax.legend()
 fig.tight_layout()
 # Display the error comparison.
 plt.show()
-@@end
-<p><strong>Read the result:</strong> Lower MSE means smaller squared prediction error on that split, not necessarily a better fit to the true noiseless sine everywhere. A flat curve that misses the main shape underfits. If train MSE falls while test MSE rises, the extra flexibility may be fitting training noise; do not assume higher degree must show this pattern. The lab asks for the test-split ranking. In real work, choose degree and iteration count on validation data or by cross-validation, then evaluate once on a separate test set.</p>
-<details><summary>Practical viva and changed-input drill</summary>
-<ul>
-<li><strong>Predict degree 0 before training.</strong> All rows predict the same \(w_0\); the residuals sum to zero when \(w_0\) equals the mean training target.</li>
-<li><strong>Why train-only normalization?</strong> A new input must be mapped to the same coordinates as training. Normalizing the test set by its own means also lets other held-out points affect its predictions.</li>
-<li><strong>Change the iteration budget:</strong> set <code>steps=500</code> in the call to <code>fit_gd</code>, rerun the fit and evaluation cells, and compare high-degree training errors with the original run. With this learning rate, more iterations cannot increase the training objective in exact arithmetic, but test MSE need not improve.</li>
-</ul>
-</details>

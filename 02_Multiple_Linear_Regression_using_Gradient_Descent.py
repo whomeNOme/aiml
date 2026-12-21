@@ -1,11 +1,4 @@
-<h2>1. Predict a number, measure the miss</h2>
-<p>A sample is one row. The <strong>features</strong> \(x_1,x_2,x_3\) are the inputs; the <strong>target</strong> \(y\) is the known answer. In regression the answer is a number. Start with the simplest rule that gives every input its own influence:</p>
-\[\hat y=b+w_1x_1+w_2x_2+w_3x_3\]
-<p>For example, \(b=10\), \(w=(2,-1,3)\) and a row \((4,1,2)\) give \(10+8-1+6=23\). The intercept is the predicted value when all inputs are zero. The PDF’s coefficient subscripts are garbled; three features mean <strong>three slopes plus the intercept</strong>.</p>
-<p>If the actual value is 20, the error \(\hat y-y\) is 3. Squaring makes negative misses count too, then averaging gives the mean squared error (MSE): \(\frac1n\sum(\hat y-y)^2\), where \(n\) is the number of rows. Fit on training rows; use separate test rows to check predictions the model did not learn from.</p>
-<h2>2. Create and explore the data</h2>
-<p>A scatter plot shows how two measurements vary together. A histogram counts how many values land in each interval. Data made by <code>make_regression</code> have a linear signal plus optional noise. A fixed <code>random_state</code> gives the same data or split on reruns.</p>
-@@code
+# %% 1. Generate and explore the three features
 # Use plt for scatter plots and histograms.
 import matplotlib.pyplot as plt
 # Use np for array calculations across many rows at once.
@@ -53,14 +46,8 @@ plt.ylabel("Count")
 plt.tight_layout()
 # Display the target histogram.
 plt.show()
-@@end
-<p><code>X[:, j]</code> means every row of column <code>j</code>; Python starts columns at 0. A larger raw plot trend need not mean a larger slope in every dataset: other features may vary at the same time.</p>
-<h2>3. Derive the update, then code it</h2>
-<p>Standardizing means subtracting the training mean and dividing by the training standard deviation. Features then have comparable scales, so one learning rate is easier to use. Standardize the target too here; convert predictions and coefficients back to its original units. Do not learn the mean or spread from test data.</p>
-<p>Changing \(w_j\) by a little changes a row’s prediction by that amount times \(x_j\). Therefore differentiating half the squared error gives \((\hat y-y)x_j\) for that row. Average across rows to get the gradient for weight \(j\). The intercept acts like a feature that is always 1, so its gradient is just the mean error.</p>
-\[L=\frac1{2n}\sum_i e_i^2,\quad \frac{\partial L}{\partial w_j}=\frac1n\sum_i x_{ij}e_i,\quad \frac{\partial L}{\partial b}=\frac1n\sum_i e_i,\quad e_i=\hat y_i-y_i.\]
-<p>The \(1/2\) cancels the 2 from differentiating a square; it does not move the minimum. This is <strong>batch</strong> gradient descent: each update uses all training rows. For both updates use the same <code>error</code>, calculated before either parameter is changed.</p>
-@@code
+
+# %% 2. Split, standardize and fit with gradient descent
 # Unpack the split into training and test inputs, then training and test answers.
 X_train, X_test, y_train, y_test = train_test_split(
     # Reserve 20% for testing; seed 7 makes the shuffled split repeatable.
@@ -106,10 +93,8 @@ def fit_gd(X_fit, y_fit, rate, steps):
     bias = y_mean + y_scale * bias - mean @ weights
     # Return the original-unit model plus the standardized loss history.
     return weights, bias, losses
-@@end
-<p><code>axis=0</code> gives one statistic per column. <code>Z @ weights</code> is one weighted sum per row. <code>Z.T</code> turns columns into rows so <code>Z.T @ error</code> gives one sum of feature × error per feature. Substituting \(z_j=(x_j-\mu_j)/s_j\) into the standardized prediction explains the conversion: divide each slope by \(s_j\), undo target scaling, and collect the constant terms into the intercept.</p>
-<h2>4. Compare coefficients, learning rates and sizes</h2>
-@@code
+
+# %% 3. Compare coefficients, learning rates and training sizes
 # Define one error measure for comparing all the fitted models.
 def mse(actual, predicted):
     # Square the misses so positive and negative errors cannot cancel.
@@ -162,9 +147,3 @@ for size in [30, 60, 120, len(X_train)]:
     weights, bias, losses = fit_gd(X_train[:size], y_train[:size], 0.1, 300)
     # Align the integer count in width 13 and report test error to three decimals.
     print(f"{size:13d}    {mse(y_test, X_test @ weights + bias):.3f}")
-@@end
-<p>At the same optimizer budget, compare how quickly loss falls and where it levels off. For data size, change only the amount of training data: each larger prefix keeps the earlier rows and the same holdout. More data can make the estimates less noisy; a single run need not improve monotonically. Matching sklearn on the same rows checks the GD calculation, not whether the model is perfect.</p>
-<h2>Viva &amp; exam variation</h2>
-<details><summary>What if a column is constant?</summary><p>Its standard deviation is zero. A constant feature adds no information beyond the intercept; drop it or let a library scaler leave it as zeros after centering. This synthetic lab has no constant columns.</p></details>
-<details><summary>What changes in polynomial or logistic regression?</summary><p><a href="lab-3.html">Polynomial regression</a> changes which columns are in \(X\). <a href="lab-4.html">Logistic regression</a> changes what the score means and which loss makes sense, while still updating with a gradient.</p></details>
-<p><strong>Practise:</strong> If asked for five features, change <code>n_features</code> and <code>n_informative</code> to 5. The fit function itself needs no change; for exploration, make the subplot count and loop match the new column count.</p>

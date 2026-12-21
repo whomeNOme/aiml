@@ -1,3 +1,4 @@
+# %% 1. Create the binary dataset and split it
 # Use np for NumPy's array operations and math functions.
 import numpy as np
 # Use plt to draw the training-size comparison.
@@ -27,8 +28,7 @@ print('Train class counts [0, 1]:', np.bincount(y_train))
 # Compare the test class mix with the training mix.
 print('Test class counts  [0, 1]:', np.bincount(y_test))
 
-# Next cell
-
+# %% 2. Fit sigmoid probabilities with gradient descent
 # Convert each raw score z into a probability for class 1.
 def sigmoid(z):
     # Taking the log of the denominator first avoids overflow in 1 / (1 + exp(-z)).
@@ -80,8 +80,7 @@ print(f'Bias: {model[3]:+.4f}')
 # At probability 0.5 either label costs log(2); compare with the fitted loss.
 print(f'Train BCE: {np.log(2):.4f} at initialization -> {bce(y_train, z_train):.4f} after GD')
 
-# Next cell
-
+# %% 3. Predict labels and calculate metrics
 # Default to predicting class 1 at probabilities of 0.5 or higher.
 def predict(X, model, threshold=0.5):
     # >= tests each probability; astype(int) turns True into 1 and False into 0.
@@ -127,8 +126,7 @@ print(f'Test accuracy={accuracy:.3f}, precision={precision:.3f}, '
 # Show the counts behind the reported fractions.
 print('Test counts (TP, FP, FN, TN):', counts)
 
-# Next cell
-
+# %% 4. Compare ten training sizes
 # Multiply n by 1 through 10, then use integer division to get whole row counts.
 sizes = np.arange(1, 11) * n // 10
 # Collect one test F1 per training size for the plot.

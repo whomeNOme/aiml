@@ -1,3 +1,4 @@
+# %% 1. Enter student measurements
 # Import the math tools for fitting bell curves and scoring in natural logs.
 from math import exp, fsum, isfinite, log, pi, sqrt
 
@@ -22,8 +23,7 @@ train = pd.DataFrame([
 # Pair the new student's measurements with their names, leaving Result unknown.
 test = {"Study Hours": 4.5, "Attendance (%)": 74, "Assignment Score": 62}
 
-# Next cell
-
+# %% 2. Fit class distributions and score a student
 # Define a function that fits a bell curve to each input within each class.
 def fit_gaussian(data):
     # shape[1] counts columns; we need at least one input and one target.
@@ -108,8 +108,7 @@ def predict_gaussian(model, sample):
     # Compare classes by log score, keeping the first on ties; return the details too.
     return max(log_scores, key=log_scores.get), log_densities, log_scores
 
-# Next cell
-
+# %% 3. Compare densities and predict the result
 # Fit the curves using only the ten students with known results.
 model = fit_gaussian(train)
 # Give each of the four returned parts its own name.
@@ -151,8 +150,7 @@ for label, log_score in log_scores.items():
 # Report the class with the highest log score.
 print("\nPredicted class:", prediction)
 
-# Next cell
-
+# %% 4. Plot the fitted bell curves
 # Use plt as a short name for Matplotlib's plotting functions.
 import matplotlib.pyplot as plt
 

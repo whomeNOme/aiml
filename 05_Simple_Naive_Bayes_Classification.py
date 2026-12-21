@@ -1,3 +1,4 @@
+# %% 1. Enter the categorical training and test data
 # Fraction keeps ratios exact so rounding cannot break a tie.
 from fractions import Fraction
 # prod multiplies all the numbers it receives.
@@ -22,8 +23,7 @@ train = pd.DataFrame([
 # A dictionary pairs each input name with its value; Risk is unknown.
 test = {"Attendance": "Medium", "Internal Marks": "High"}
 
-# Next cell
-
+# %% 2. Count probabilities and score each class
 # Define a function that learns probabilities from a labelled table.
 def fit_categorical(data):
     # shape[1] counts columns; we need at least one input and one target.
@@ -90,8 +90,7 @@ def predict_categorical(model, sample):
     # Compare labels by score, keeping the first on ties; return all scores too.
     return max(scores, key=scores.get), scores
 
-# Next cell
-
+# %% 3. Inspect probabilities and predict risk
 # Learn from the eight labelled rows, leaving the test student out.
 model = fit_categorical(train)
 # Assign each returned part to a name in the same order.

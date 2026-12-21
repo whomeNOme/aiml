@@ -1,3 +1,4 @@
+# %% 1. Read and tokenize documents
 # Use csv to read columns by name.
 import csv
 # Use io to read a string like a file.
@@ -66,8 +67,7 @@ print("Training examples:", training)
 # Only 'team' and 'match' survive the cleanup.
 print("Preprocessing example:", tokenize("The TEAM, in a match!"))
 
-# Next cell
-
+# %% 2. Count words and apply Laplace smoothing
 # Learn class and word probabilities from labeled documents.
 def fit(documents):
     # Count documents per class, starting each new label at zero.
@@ -135,8 +135,7 @@ for word in vocab:
         for label in class_docs
     ))
 
-# Next cell
-
+# %% 3. Score the test document
 # Score the same test text against every trained class.
 def predict(text, model):
     # The two underscores mark training counts we no longer need.

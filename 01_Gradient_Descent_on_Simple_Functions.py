@@ -1,10 +1,4 @@
-<h2>1. Find the direction before writing the loop</h2>
-<p>A <strong>minimum</strong> is the lowest function value. A derivative is the slope: if the slope is positive, a small move to the left decreases the function; if negative, a small move to the right does. Subtracting the slope works in both cases. The <strong>learning rate</strong> \(\eta\) sets how much of the slope to use.</p>
-\[x_{t+1}=x_t-\eta f'(x_t)\]
-<p>For \(f(x)=3x^2-6x+8=3(x-1)^2+5\), the square cannot be negative, so the exact answer is \(x=1, f(x)=5\). The power rule gives \(f'(x)=6x-6\). At \(x=0\), the slope is \(-6\): with \(\eta=0.1\), the first update is \(0-0.1(-6)=0.6\). Try that update again from \(0.6\) before reading the output.</p>
-<h2>2. Part A · Five steps, then a tolerance</h2>
-<p>Store the start plus every new \(x\). Therefore index 0 is the start and index 5 means five updates. To count steps to the minimum, use a stated tolerance: \(f(x)-5\le10^{-6}\). Finite-precision code can look as if it hits 5 exactly; mathematically these two rates only approach it.</p>
-@@code
+# %% 1. Quadratic descent and stopping tolerance
 # Use plt as the short name for Matplotlib's plotting functions.
 import matplotlib.pyplot as plt
 # NumPy lets us evaluate a function at many x values at once.
@@ -61,11 +55,8 @@ for rate in [0.1, 0.01]:
             print("First step within tolerance:", step)
             # Exit the inner search immediately so we only report the first match.
             break
-@@end
-<p><code>slope</code> is a function passed like any other value; <code>slope(x)</code> calls it. <code>_</code> means the loop count isn’t needed; <code>enumerate</code> gives both the index and value. <code>:.6f</code> prints six decimals without rounding the underlying stored number.</p>
-<h2>3. Compare learning rates</h2>
-<p>Subtract 1 from both sides of the update to get \(x_{t+1}-1=(1-6\eta)(x_t-1)\). Each step multiplies the old error by the same number. Convergence needs its magnitude below 1; a negative multiplier crosses the minimum on each step. At magnitude greater than 1, those crossings get wider, not narrower.</p>
-@@code
+
+# %% 2. Compare four learning rates
 # Make one row of two panels on a figure 10 inches wide and 3.4 inches tall.
 fig, (stable, unstable) = plt.subplots(1, 2, figsize=(10, 3.4))
 # Include both small rates and the two large rates from the question.
@@ -101,11 +92,8 @@ for ax in [stable, unstable]:
 fig.tight_layout()
 # Display the finished comparison.
 plt.show()
-@@end
-<p>Among all four tested rates, <strong>0.1 is the fastest convergent rate</strong>. Among only the three rates in A.3, only <strong>0.01</strong> converges. The graph uses the list index on the x-axis. A logarithmic y-axis lets you see the two explosive runs together.</p>
-<h2>4. Part B · Same loop, different slope</h2>
-<p>For \(g(x)=x^4-3x^3+2\), \(g'(x)=4x^3-9x^2=x^2(4x-9)\). Both 0 and \(9/4\) make the slope zero. But only \(9/4\) changes the sign from negative to positive. A zero slope alone does not make a minimum.</p>
-@@code
+
+# %% 3. Quartic descent from two starting points
 # Switch to the second function without changing the descent algorithm.
 def g(x):
     # Raise x to powers four and three before multiplying by coefficients.
@@ -146,9 +134,3 @@ plt.legend(ncol=2)
 plt.tight_layout()
 # Show both runs on the same curve.
 plt.show()
-@@end
-<p>From \(-1\), the shown small updates approach 0 from the left and become tiny: 0 is a <strong>stationary inflection point</strong> (the curve flattens but keeps decreasing through it). From \(2.5\), the slope is positive, so the updates move left to the global minimum at \(2.25\). The start matters; it does not change where the true minimum is.</p>
-<h2>Viva &amp; exam variation</h2>
-<details><summary>Why no exact hit for these converging rates?</summary><p>The error is multiplied by 0.4 or 0.94. Neither factor is zero, so nonzero error stays nonzero after any finite number of exact-arithmetic updates.</p></details>
-<details><summary>What changes if the rate is 1/6, or the start is a stationary point?</summary><p>At \(1/6\) the quadratic error multiplier is zero, so one update suffices. A zero initial slope leaves the update stuck at that point, even at the quartic’s inflection.</p></details>
-<p><strong>Practise:</strong> For \(h(x)=x^2-4x+7\), derive the slope and use the same loop. Check your answer against \(h(x)=(x-2)^2+3\).</p>
