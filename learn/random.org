@@ -1,0 +1,94 @@
+#+TITLE: random.org — scratch notebook
+#+PROPERTY: header-args:jupyter-python :session random :kernel learn :async yes
+
+* About this file
+Kernel + session are declared **once, here at the top**, and apply to every
+block below. Nothing about them is hardcoded in =config.el= (that file only
+supplies a fallback for blocks that say nothing).
+
+- =:kernel learn=   → the kernelspec registered user-level, backed by the venv
+                      at =~/f/aiml/learn/.venv= (pandas + matplotlib live there)
+- =:session random= → this file's own kernel instance / namespace
+
+Precedence: per-block header args > this file-wide line >
+=org-babel-default-header-args:jupyter-python= in =config.el=.
+
+* Imports
+#+begin_src jupyter-python
+import numpy as np
+import pandas as pd
+import matplotlib
+matplotlib.use("Agg")          # no GUI backend — we render straight to a file
+import matplotlib.pyplot as plt
+
+print("pandas", pd.__version__, "| numpy", np.__version__, "| matplotlib", matplotlib.__version__)
+#+end_src
+
+#+RESULTS:
+:results:
+: pandas 3.0.6 | numpy 2.5.3 | matplotlib 3.11.2
+:end:
+
+* A quick dataframe
+#+begin_src jupyter-python
+rng = np.random.default_rng(42)
+df = pd.DataFrame({"x": np.arange(20)})
+df["noise"] = rng.normal(0, 1.5, len(df)).round(3)
+df["trend"] = (df["x"] * 1.7 + df["noise"] * 2).round(2)
+print(df.head().to_string())     # plain text table, not pandas' HTML repr
+#+end_src
+
+#+RESULTS:
+:results:
+:    x  noise  trend
+: 0  0  0.457   0.91
+: 1  1 -1.560  -1.42
+: 2  2  1.126   5.65
+: 3  3  1.411   7.92
+: 4  4 -2.927   0.95
+:end:
+
+* Random graph — saved as PNG and shown inline
+#+begin_src jupyter-python
+fig, ax = plt.subplots(figsize=(7, 3.5), dpi=120)
+ax.plot(df["x"], df["trend"], marker="o", ms=4, lw=1.2, label="trend + noise")
+ax.plot(df["x"], df["x"] * 1.7, "--", lw=1, label="true slope (1.7x)")
+ax.set_title("random line")
+ax.set_xlabel("x")
+ax.set_ylabel("value")
+ax.legend()
+fig.savefig("random_plot.png", bbox_inches="tight")
+
+# print the org link instead of returning the bare filename: org then renders
+# it as an image (the config's org-babel-after-execute-hook refreshes them)
+print("[[file:random_plot.png]]")
+#+end_src
+
+#+RESULTS:
+:results:
+: [[file:random_plot.png]]
+:end:
+
+# A second, top-level copy of the link: org only renders images from links that
+# are NOT inside a :results: drawer, and the config's result format puts results
+# in a drawer on purpose (plain :results both crashes on error output).
+# This is the line that actually shows the picture.
+[[file:random_plot.png]]
+
+* Second look at the same namespace (nothing re-imported, nothing redefined)
+#+begin_src jupyter-python
+print("rows:", len(df))
+print("trend mean:", round(df["trend"].mean(), 3))
+print("matplotlib backend:", matplotlib.get_backend())
+#+end_src
+
+#+RESULTS:
+:results:
+: rows: 20
+: trend mean: 16.05
+: matplotlib backend: Agg
+:end:
+
+* Shutting the kernel down
+=C-c C-k= inside a block (or =jupyter-repl-shutdown-kernel=) stops this file's
+kernel and frees its memory. Re-running any block starts a fresh one.

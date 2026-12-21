@@ -1,0 +1,143 @@
+<h2>1. From counting exact values to measuring plausibility</h2>
+<p>A <strong>feature</strong> is an input; the <strong>target</strong> is what the model predicts (see <a href="lab-4.html">Lab 4</a>). Here the inputs are numerical measurements and the target is the class <code>Result</code>. In <a href="lab-5.html">Lab 5</a>, we counted exact category matches within each class. But no student in the training data studied exactly 4.5 hours. Does that make 4.5 hours impossible? No: nearby values still tell us something.</p>
+<p>Fit one bell curve per feature <em>within each class</em>. Its mean \(\mu\) gives the center and its variance \(v\) gives the spread. The Gaussian density \(g(x)\) is the height of that curve at the test value. A continuous value has no probability mass at a single point; the area under the curve over an interval is a probability.</p>
+\[
+\mu=\frac{\sum_i x_i}{n_c},\qquad v=\frac{\sum_i(x_i-\mu)^2}{n_c},\qquad
+ g(x)=\frac{1}{\sqrt{2\pi v}}\exp\left(-\frac{(x-\mu)^2}{2v}\right).
+\]
+<p><strong>Try it by hand.</strong> The four Fail study hours are 2, 2.5, 3 and 3.5. Their mean is 2.75 and their variance is \((0.5625+0.0625+0.0625+0.5625)/4=0.3125\). At 4.5 hours, the density is about 0.00531: the test value is well away from the Fail center. This is evidence from <em>one</em> feature, not the prediction.</p>
+<h2>2. Enter the PDF data</h2>
+<p>The table must have unique column names, at least one row and one feature. All columns except the last must be finite numeric values (or strings convertible to them); the <strong>last column is the class label</strong>, with no missing labels. Put the target last yourself: even a column of numeric codes might represent a class, so dtype cannot tell us which column you intend to predict. The unlabelled test row is separate.</p>
+@@code
+from math import exp, fsum, isfinite, log, pi, sqrt
+
+import pandas as pd
+
+# Last column is the class label; earlier columns are numeric features.
+train = pd.DataFrame([
+    (2.0, 60, 45, "Fail"),
+    (2.5, 65, 50, "Fail"),
+    (3.0, 68, 52, "Fail"),
+    (3.5, 70, 55, "Fail"),
+    (4.0, 72, 58, "Pass"),
+    (5.0, 75, 65, "Pass"),
+    (5.5, 80, 70, "Pass"),
+    (6.0, 82, 75, "Pass"),
+    (6.5, 85, 78, "Pass"),
+    (7.0, 88, 82, "Pass"),
+], columns=["Study Hours", "Attendance (%)", "Assignment Score", "Result"])
+test = {"Study Hours": 4.5, "Attendance (%)": 74, "Assignment Score": 62}
+@@end
+<h2>3. Fit each class; add log densities to score it</h2>
+<p>Within a class, the naïve independence assumption lets us multiply the feature densities, then weight the result by the class prior \(n_c/n\). Many small factors can round a product down to zero. Logs turn that multiplication into addition without changing the ordering of the classes.</p>
+\[
+S(c)=P(c)\prod_j g_{c,j}(x_j),\qquad
+\log S(c)=\log P(c)+\sum_j\log g_{c,j}(x_j).
+\]
+<p>Use \(n_c\), not \(n_c-1\), for the fitted Gaussian variance. A feature constant within a class (including singleton classes) yields zero variance and no ordinary Gaussian density. We print the fitted zero but use an effective variance of <code>1e-9</code> for that case so the density is defined. This is a practical convention, not extra evidence; on very different measurement scales the choice matters.</p>
+@@code
+def fit_gaussian(data):
+    if data.empty or data.shape[1] < 2 or not data.columns.is_unique:
+        raise ValueError("Need rows and unique columns: features, then target.")
+    features = list(data.columns[:-1])
+    target = data.columns[-1]
+    if data[target].isna().any():
+        raise ValueError("Class labels must not be missing.")
+
+    priors, parameters = {}, {}
+    for label in data[target].unique():
+        rows = data[data[target] == label]  # Fit one Gaussian per feature per class.
+        priors[label] = len(rows) / len(data)  # P(C).
+        parameters[label] = {}
+        for name in features:
+            values = [float(value) for value in rows[name]]
+            if not all(isfinite(value) for value in values):
+                raise ValueError(f"Training feature {name} must be finite.")
+            mean = fsum(values) / len(values)
+            # Population variance (divide by n), matching the lab formula.
+            variance = fsum((value - mean) ** 2 for value in values) / len(values)
+            parameters[label][name] = mean, variance
+    return features, target, priors, parameters
+
+
+def gaussian_log_density(x, mean, variance):
+    # log of the Gaussian density: avoids underflow from multiplying densities.
+    variance = variance if variance > 0 else 1e-9  # Documented zero-variance guard.
+    z = (x - mean) / sqrt(variance)
+    return -0.5 * (log(2 * pi) + log(variance) + z * z)
+
+
+def predict_gaussian(model, sample):
+    features, _, priors, parameters = model
+    if set(sample) != set(features):
+        raise ValueError("Supply exactly the fitted features.")
+    values = {name: float(sample[name]) for name in features}
+    if not all(isfinite(value) for value in values.values()):
+        raise ValueError("Test features must be finite.")
+
+    log_densities, log_scores = {}, {}
+    for label, prior in priors.items():
+        # Evaluate every feature's Gaussian log-density under this class.
+        log_densities[label] = {
+            name: gaussian_log_density(values[name], *parameters[label][name])
+            for name in features
+        }
+        # log(prior * product of densities) = log(prior) + sum(log densities).
+        log_scores[label] = log(prior) + fsum(log_densities[label].values())
+    return max(log_scores, key=log_scores.get), log_densities, log_scores
+@@end
+<h2>4. Inspect the fit and the prediction</h2>
+@@code
+# Print the learned means/variances, the test densities, and the winning class.
+model = fit_gaussian(train)
+features, target, priors, parameters = model
+print("Identified features:", features)
+print("Class variable:", target, "| Class labels:", list(priors))
+for label, prior in priors.items():
+    print(f"\nClass: {label} | Prior: {prior:.6g}")
+    for name, (mean, variance) in parameters[label].items():
+        note = " (uses 1e-9 when scoring)" if variance == 0 else ""
+        print(f"  {name}: mean = {mean:.6g}, variance = {variance:.6g}{note}")
+
+print("\nTest instance:")
+for name in features:
+    print(f"  {name} = {test[name]}")
+
+prediction, log_densities, log_scores = predict_gaussian(model, test)
+for label, log_score in log_scores.items():
+    print(f"\nClass: {label}")
+    for name in features:
+        print(f"  Density({name}={test[name]} | {label}) = {exp(log_densities[label][name]):.6g}")
+    print(f"  Naïve Bayes score = {exp(log_score):.6g} | log-score = {log_score:.6g}")
+print("\nPredicted class:", prediction)
+@@end
+<p><strong>Read the picture:</strong> the dashed line fixes the observed study hours. The heights where it crosses the two fitted curves are the two study-hours likelihoods; the prediction also uses the other measurements and the priors.</p>
+@@code
+import matplotlib.pyplot as plt
+
+# Plot each class's fitted bell curve; the dashed line is the test value.
+name = "Study Hours"
+low, high = train[name].min() - 1, train[name].max() + 1
+xs = [low + (high - low) * i / 200 for i in range(201)]
+plt.figure(figsize=(6, 3))
+for label, stats in parameters.items():
+    plt.plot(xs, [exp(gaussian_log_density(x, *stats[name])) for x in xs], label=label)
+plt.axvline(test[name], color="black", linestyle="--", label=f"Test: {test[name]:g} h")
+plt.xlabel("Study hours")
+plt.ylabel("Probability density")
+plt.title("Study-hour density within each class")
+plt.legend()
+plt.tight_layout()
+plt.show()
+@@end
+<details><summary>Viva: three quick checks</summary>
+<ul>
+<li><strong>What makes the model naïve?</strong> It treats the features as independent once the class is given. It does not assume the features are independent across the entire dataset.</li>
+<li><strong>Why can a density exceed 1?</strong> It is a height, not a probability. A narrow bell can be tall and still have total area 1.</li>
+<li><strong>Which number should you compare if both printed raw scores are zero?</strong> The log-scores, which keep small scores distinguishable even if exponentiating them rounds them down to zero. They are not log posterior probabilities: the shared evidence denominator is omitted. An exact log-score tie goes to the first class in training order.</li>
+</ul>
+</details>
+<h3>Changed-input drill</h3>
+<p>Without refitting, change the test sample to 3 study hours, 68% attendance, and an assignment score of 52. Which class should win? Point to the learned means before running.</p>
+<details><summary>Reveal</summary><p>Fail. The test values sit near the three Fail centers (2.75, 65.75, and 50.5), and much farther from the Pass centers. Compare the new log-scores to confirm; the fitted parameters and priors stay unchanged.</p></details>
+<p>Next: <a href="lab-7.html">Multinomial Naïve Bayes for text</a> applies the same prior-and-evidence idea to word counts.</p>

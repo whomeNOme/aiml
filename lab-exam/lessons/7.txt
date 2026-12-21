@@ -1,0 +1,127 @@
+<h2>Multinomial Naïve Bayes for text</h2>
+<p>Count the words in a document. Like <a href="lab-5.html">categorical Naïve Bayes</a>, start with how common a class is, then multiply by evidence from the input. Here the evidence is the words. Word order is discarded, but repetition is not: <code>team team wins</code> uses the <code>team</code> factor twice. “Naïve” means we treat token draws as independent once the class is given.</p>
+<p><strong>By hand:</strong> The Sports documents contain 9 tokens, with <code>team</code> occurring twice. The training vocabulary has 11 words. Laplace smoothing adds one count to <em>each</em> vocabulary word, so the denominator also gets 11 extra counts: \(P(\text{team}\mid\text{Sports})=(2+1)/(9+11)=3/20\). Politics has no <code>team</code>, so it gets \(1/20\), not zero. Otherwise one absent word would wipe out the whole class score.</p>
+<h3>1. Read and preprocess the training documents</h3>
+<p>Column names are our schema: find exactly one <code>Text</code> or <code>DocumentText</code> column and one <code>Class</code> or <code>Label</code> column (ignoring case and outer spaces). Other columns are ignored, including <code>Document</code>, which holds IDs here. Strings alone cannot tell us with certainty which column is the document and which is the label; rename unknown headers to match the convention.</p>
+@@code
+import csv
+import io
+import math
+import re
+from collections import Counter
+
+sample = """Document,Text,Class
+D1,team wins match,Sports
+D2,team plays match,Sports
+D3,player wins game,Sports
+D4,government wins election,Politics
+D5,government passes law,Politics
+D6,election law policy,Politics
+"""
+
+
+def read_documents(stream):
+    reader = csv.DictReader(stream)
+
+    def identify(aliases):
+        # Schema convention: choose exactly one known text column and one label column.
+        matches = [name for name in (reader.fieldnames or [])
+                   if name.strip().casefold() in aliases]
+        if len(matches) != 1:
+            raise ValueError(f"Expected exactly one column from {sorted(aliases)}")
+        return matches[0]
+
+    text = identify({"text", "documenttext"})
+    label = identify({"class", "label"})
+    return [(row[text], row[label].strip()) for row in reader]
+
+
+STOP = set("a an and are as at be by for from in is it of on or the to was were with".split())
+
+
+def tokenize(text):
+    # Lowercase, split into letter-only words, and drop stop words.
+    words = re.findall(r"[^\W\d_]+", text.lower())
+    return [word for word in words if word not in STOP]
+
+
+training = read_documents(io.StringIO(sample))  # or pass an opened CSV file
+print("Training examples:", training)
+print("Preprocessing example:", tokenize("The TEAM, in a match!"))
+@@end
+<h3>2. Train: count documents for priors, tokens for likelihoods</h3>
+<p>The prior is the fraction of <em>documents</em> carrying a label. A word’s conditional probability is its smoothed fraction of the <em>tokens</em> in that class. Build the vocabulary from training only; use the same word order for every output vector.</p>
+@@code
+def fit(documents):
+    class_docs = Counter()  # Number of documents in each class.
+    word_counts = {}
+    vocab = set()
+    for text, label in documents:
+        class_docs[label] += 1
+        words = tokenize(text)
+        vocab.update(words)  # Vocabulary comes from training text only.
+        word_counts.setdefault(label, Counter()).update(words)
+    if not class_docs:
+        raise ValueError("Provide at least one labeled training document")
+
+    vocab = sorted(vocab)
+    n_docs = sum(class_docs.values())
+    # P(class) = documents of that class / all documents.
+    priors = {label: count / n_docs for label, count in class_docs.items()}
+    likelihoods = {}
+    for label, counts in word_counts.items():
+        # Laplace smoothing (alpha=1): add 1 to every word and |vocab| to denominator.
+        denominator = sum(counts.values()) + len(vocab)
+        likelihoods[label] = {word: (counts[word] + 1) / denominator for word in vocab}
+    return vocab, class_docs, word_counts, priors, likelihoods
+
+
+model = fit(training)
+vocab, class_docs, word_counts, priors, likelihoods = model
+print("Class labels:", ", ".join(class_docs))
+print("Training documents per class:", dict(class_docs))
+print("Vocabulary:", ", ".join(vocab))
+print("Priors:", priors)
+print(f"{'word':<12}" + "".join(f"{label:>22}" for label in class_docs))
+print("Each entry: count / P(word | class)")
+for word in vocab:
+    print(f"{word:<12}" + "".join(
+        f"{word_counts[label][word]:>12} / {likelihoods[label][word]:.6f}"
+        for label in class_docs
+    ))
+@@end
+<h3>3. Predict: multiply once per occurrence</h3>
+<p>For class \(c\) and training word \(w\), let \(n_w\) be its count in the test text. The unnormalized posterior score is \(P(c)\prod_{w\in V}P(w\mid c)^{n_w}\). Unknown words have no trained factor, and a vocabulary word with zero test count contributes \(1\). To keep long products from underflowing, add the log factors to choose the winner; exponentiate for the displayed product. The highest score wins without dividing by the common normalizing constant. A tie returns the class seen first in training.</p>
+<p>For <code>team wins game</code>, Sports gets \(\tfrac12(3/20)(3/20)(2/20)=0.001125\); Politics gets \(\tfrac12(1/20)(2/20)(1/20)=0.000125\). That makes Sports the prediction.</p>
+@@code
+def predict(text, model):
+    vocab, _, _, priors, likelihoods = model
+    counts = Counter(tokenize(text))
+    # Word-frequency vector over the training vocabulary; unseen words are ignored.
+    vector = {word: counts[word] for word in vocab}
+    log_scores = {
+        # Repeated words multiply their probability once per occurrence.
+        label: math.log(prior) + sum(
+            count * math.log(likelihoods[label][word])
+            for word, count in vector.items() if count
+        )
+        for label, prior in priors.items()
+    }
+    return vector, log_scores, max(log_scores, key=log_scores.get)
+
+
+# Print the test vector, unnormalized posterior scores, and predicted class.
+text = "team wins game"
+vector, log_scores, winner = predict(text, model)
+print("Test document:", text)
+print("Test word-frequency vector:", vector)
+for label, score in log_scores.items():
+    print(f"{label:>8} posterior score: {math.exp(score):.9f} (log score: {score:.6f})")
+print("Predicted class:", winner)
+@@end
+<details><summary>Short viva</summary>
+<p><strong>Why count words rather than documents for the likelihood?</strong> A multinomial document can draw the same word multiple times. <strong>Why not learn words from the test text?</strong> That would change the denominator without any labeled evidence. <strong>What if no test word is known?</strong> Every factor is 1, so only the prior matters.</p>
+</details>
+<details><summary>Changed-input drill: “The team team wins spaceship!”</summary>
+<p>Before running it, identify what changes. The only nonzero vocabulary counts are <code>team: 2</code> and <code>wins: 1</code>. <code>the</code> is dropped in preprocessing and <code>spaceship</code> is ignored at scoring. In Sports the score is \(\tfrac12(3/20)^2(3/20)\); in Politics it is \(\tfrac12(1/20)^2(2/20)\). Sports wins. Replace the <code>text</code> string and rerun the prediction cell to check.</p>
+</details>

@@ -1,0 +1,101 @@
+<h2>1. Count within each class, then compare</h2>
+<p>A <strong>feature</strong> is an input used for prediction; the <strong>target</strong> is what you want to predict. As in <a href="lab-4.html">Lab 4 (logistic regression)</a>, the target here is a class. Attendance and Internal Marks are the inputs; Risk is the target. This time the inputs are categories, so we can learn by counting rather than fitting a line.</p>
+<p>For each candidate class, ask two questions: <strong>How common is the class?</strong> Count that class among all rows (the prior). <strong>How common is each test value within that class?</strong> Count matching rows among just the rows of that class (the conditional probability). Naïve Bayes assumes features are independent <em>given the class</em>, so it multiplies those within-class fractions.</p>
+\[
+S(c)=P(c)\prod_j P(X_j=x_j\mid c),\qquad \widehat c=\arg\max_c S(c).
+\]
+<p><strong>Try it by hand.</strong> For <code>(Medium, High)</code>, both priors are \(4/8\). Among the four Yes rows, one has Medium attendance and one has High marks: \(S(\mathrm{Yes})=(4/8)(1/4)(1/4)=1/32\). Among the four No rows, one has Medium attendance and <em>two</em> have High marks: \(S(\mathrm{No})=(4/8)(1/4)(2/4)=1/16\). No wins; equal priors do not imply equal scores.</p>
+<h2>2. Enter the PDF data</h2>
+<p>Use a table with unique column names, at least one row and one feature, and no missing values. The <strong>last column is the target</strong>; all earlier columns are categorical predictors. A table alone cannot tell you which column you meant to predict, so put the target last. Keep the PDF’s <code>?</code> row out of training and pass its known features as a mapping.</p>
+@@code
+from fractions import Fraction
+from math import prod
+
+import pandas as pd
+
+# Last column is the target (Risk); earlier columns are categorical features.
+train = pd.DataFrame([
+    ("Low",    "Low",  "Yes"),
+    ("Low",    "High", "Yes"),
+    ("Medium", "Low",  "Yes"),
+    ("High",   "Low",  "Yes"),
+    ("High",   "High", "No"),
+    ("Medium", "Low",  "No"),
+    ("Low",    "High", "No"),
+    ("Low",    "Low",  "No"),
+], columns=["Attendance", "Internal Marks", "Risk"])
+test = {"Attendance": "Medium", "Internal Marks": "High"}
+@@end
+<h2>3. Fit the counts, then score a new row</h2>
+<p>Fit lists every level seen for each feature across the training set. A level seen elsewhere but absent in a particular class has probability zero in that class. A level never seen anywhere in training is rejected with a clear error; it is not silently dropped or turned into an arbitrary prediction. If scores tie (including all-zero scores from known levels), choose the first class encountered in the training data. Fractions keep the count arithmetic exact so a mathematical tie is not broken by rounding.</p>
+@@code
+def fit_categorical(data):
+    if data.empty or data.shape[1] < 2 or not data.columns.is_unique:
+        raise ValueError("Need rows and unique columns: features, then target.")
+    if data.isna().any().any():
+        raise ValueError("Training data must not contain missing values.")
+
+    features = list(data.columns[:-1])
+    target = data.columns[-1]
+    levels = {name: list(data[name].unique()) for name in features}
+    priors, conditional = {}, {}
+    for label in data[target].unique():
+        rows = data[data[target] == label]  # Only training rows of this class.
+        # Prior = how many rows belong to this class / total rows.
+        priors[label] = Fraction(len(rows), len(data))
+        conditional[label] = {}
+        for name in features:
+            counts = rows[name].value_counts()
+            # Denominator is this class's row count, not the whole dataset.
+            conditional[label][name] = {
+                level: Fraction(int(counts.get(level, 0)), len(rows))
+                for level in levels[name]
+            }
+    return features, target, levels, priors, conditional
+
+
+def predict_categorical(model, sample):
+    features, _, levels, priors, conditional = model
+    if set(sample) != set(features):
+        raise ValueError("Supply exactly the fitted features.")
+    for name in features:
+        # A level never seen in training has no fitted conditional probability.
+        if sample[name] not in levels[name]:
+            raise ValueError(f"Unseen level for {name}: {sample[name]!r}")
+    # Naive assumption: multiply feature probabilities for each candidate class.
+    scores = {
+        label: prior * prod(conditional[label][name][sample[name]] for name in features)
+        for label, prior in priors.items()
+    }
+    return max(scores, key=scores.get), scores  # Ties keep the first training class.
+@@end
+<h2>4. Inspect what the classifier learned</h2>
+@@code
+# Show what was learned: levels, priors, conditionals, scores and prediction.
+model = fit_categorical(train)
+features, target, levels, priors, conditional = model
+print("Features and levels:", levels)
+print("Target:", target, "| Classes:", list(priors))
+print("Test:", test)
+for label, prior in priors.items():
+    print(f"\nP({label}) = {prior}")
+    for name in features:
+        for level, probability in conditional[label][name].items():
+            print(f"  P({name}={level} | {label}) = {probability}")
+
+prediction, scores = predict_categorical(model, test)
+for label, score in scores.items():
+    print(f"Score({label}) = {score} ({float(score):.5f})")
+print("Predicted class:", prediction)
+@@end
+<details><summary>Viva: three quick checks</summary>
+<ul>
+<li><strong>Why divide a conditional count by four, not eight?</strong> After conditioning on a class, only its rows are in the denominator.</li>
+<li><strong>Is a score a posterior probability?</strong> Not yet. Each score omits the same evidence denominator, so comparing scores gives the same winner. If the total is positive, divide each score by their sum to normalize.</li>
+<li><strong>Why might we add one to the counts?</strong> A zero conditional probability wipes out the entire product. Laplace smoothing uses \((n_{c,j,v}+1)/(n_c+K_j)\), where \(K_j\) counts the possible levels of feature \(j\). To accept entirely novel levels, define and smooth an explicit unknown bucket too. The exam calculation above uses no smoothing.</li>
+</ul>
+</details>
+<h3>Changed-input drill</h3>
+<p>Drop <code>Internal Marks</code> from training and predict using only <code>{"Attendance": "Medium"}</code>. Will the original winner survive? Predict before running.</p>
+<details><summary>Reveal</summary><p>Both scores become \((4/8)(1/4)=1/8\). Yes appears first in the training data, so the deterministic tie rule returns Yes. Next: <code>Attendance="Very High"</code> raises an unseen-level error because the fitted model never saw that level.</p></details>
+<p>Next: <a href="lab-6.html">Gaussian Naïve Bayes</a> replaces counts of exact levels with densities for numeric measurements.</p>

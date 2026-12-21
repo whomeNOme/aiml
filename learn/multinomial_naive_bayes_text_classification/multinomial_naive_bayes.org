@@ -1,0 +1,341 @@
+#+TITLE: Multinomial Naive Bayes for Text Classification
+#+PROPERTY: header-args:jupyter-python :session mnb :kernel learn :async no
+#+STARTUP: inlineimages
+
+* 1. Accept the text dataset
+
+#+begin_src jupyter-python
+import re
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from io import StringIO
+
+data_text = """Document,Text,Class
+D1,team wins match,Sports
+D2,team plays match,Sports
+D3,player wins game,Sports
+D4,government wins election,Politics
+D5,government passes law,Politics
+D6,election law policy,Politics"""
+
+test_text = "team wins game"
+
+df = pd.read_csv(StringIO(data_text))
+print(df.to_string(index=False))
+print()
+print("Test text:", test_text)
+#+end_src
+
+#+RESULTS:
+: Document                     Text    Class
+:       D1          team wins match   Sports
+:       D2         team plays match   Sports
+:       D3         player wins game   Sports
+:       D4 government wins election Politics
+:       D5    government passes law Politics
+:       D6      election law policy Politics
+: 
+: Test text: team wins game
+
+* 2. Identify text column, class column, class labels and document counts
+
+#+begin_src jupyter-python
+def identify_columns(df):
+    cols = [c for c in df.columns if not pd.api.types.is_numeric_dtype(df[c])]
+    class_col = min(cols, key=lambda c: df[c].nunique())
+    text_col = max(
+        [c for c in cols if c != class_col],
+        key=lambda c: df[c].astype(str).str.split().str.len().mean(),
+    )
+    return text_col, class_col
+
+text_col, class_col = identify_columns(df)
+classes = list(dict.fromkeys(df[class_col]))
+doc_counts = df[class_col].value_counts().reindex(classes)
+
+print("Text column :", text_col)
+print("Class column:", class_col)
+print("Class labels:", ", ".join(classes))
+print()
+print("Training documents per class")
+for c in classes:
+    print(f"{c}: {doc_counts[c]}")
+print("Total:", len(df))
+#+end_src
+
+#+RESULTS:
+: Text column : Text
+: Class column: Class
+: Class labels: Sports, Politics
+: 
+: Training documents per class
+: Sports: 3
+: Politics: 3
+: Total: 6
+
+* 3. Preprocess: lowercase, tokenize, remove punctuation and stop words
+
+#+begin_src jupyter-python
+STOP_WORDS = {
+    "a", "an", "the", "and", "or", "but", "if", "of", "at", "by", "for",
+    "with", "about", "to", "from", "in", "on", "is", "are", "was", "were",
+    "be", "been", "being", "it", "its", "this", "that", "these", "those",
+    "i", "you", "he", "she", "we", "they", "me", "him", "her", "us", "them",
+    "my", "your", "his", "our", "their", "as", "so", "than", "too", "very",
+    "can", "will", "just", "do", "does", "did", "has", "have", "had", "not",
+}
+
+def preprocess(text):
+    text = text.lower()
+    text = re.sub(r"[^\w\s]", " ", text)
+    tokens = text.split()
+    return [t for t in tokens if t not in STOP_WORDS]
+
+df["Tokens"] = df[text_col].apply(preprocess)
+print(df[[df.columns[0], "Tokens", class_col]].to_string(index=False))
+#+end_src
+
+#+RESULTS:
+: Document                       Tokens    Class
+:       D1          [team, wins, match]   Sports
+:       D2         [team, plays, match]   Sports
+:       D3         [player, wins, game]   Sports
+:       D4 [government, wins, election] Politics
+:       D5    [government, passes, law] Politics
+:       D6      [election, law, policy] Politics
+
+* 4. Vocabulary
+
+#+begin_src jupyter-python
+vocabulary = sorted({t for tokens in df["Tokens"] for t in tokens})
+V = len(vocabulary)
+
+print("Vocabulary size |V| =", V)
+print("Vocabulary:", vocabulary)
+#+end_src
+
+#+RESULTS:
+: Vocabulary size |V| = 11
+: Vocabulary: ['election', 'game', 'government', 'law', 'match', 'passes', 'player', 'plays', 'policy', 'team', 'wins']
+
+* 5. Prior probabilities
+
+P(c) = N_c / N
+
+#+begin_src jupyter-python
+N = len(df)
+priors = {c: doc_counts[c] / N for c in classes}
+
+for c in classes:
+    print(f"P({c}) = {doc_counts[c]}/{N} = {priors[c]:.4f}")
+#+end_src
+
+#+RESULTS:
+: P(Sports) = 3/6 = 0.5000
+: P(Politics) = 3/6 = 0.5000
+
+* 6. Word counts per class
+
+#+begin_src jupyter-python
+def count_vector(tokens, vocabulary):
+    return [tokens.count(w) for w in vocabulary]
+
+word_counts = pd.DataFrame(0, index=vocabulary, columns=classes)
+for tokens, c in zip(df["Tokens"], df[class_col]):
+    word_counts[c] += count_vector(tokens, vocabulary)
+
+total_words = word_counts.sum()
+
+print(word_counts.to_string())
+print()
+for c in classes:
+    print(f"Total words in {c}: {total_words[c]}")
+#+end_src
+
+#+RESULTS:
+#+begin_example
+            Sports  Politics
+election         0         2
+game             1         0
+government       0         2
+law              0         2
+match            2         0
+passes           0         1
+player           1         0
+plays            1         0
+policy           0         1
+team             2         0
+wins             2         1
+
+Total words in Sports: 9
+Total words in Politics: 9
+#+end_example
+
+#+begin_src jupyter-python
+word_counts.plot(kind="bar", figsize=(9, 4), color=["tab:blue", "tab:red"])
+plt.title("Word Frequency per Class")
+plt.xlabel("Vocabulary word")
+plt.ylabel("Count")
+plt.xticks(rotation=45)
+plt.tight_layout()
+plt.show()
+#+end_src
+
+#+RESULTS:
+[[file:./.ob-jupyter/b7fdd26e227677b55a219df21a16dd1540119deb.png]]
+
+* 7. Conditional probabilities with Laplace smoothing (alpha = 1)
+
+P(w | c) = (count(w, c) + alpha) / (total words in c + alpha * |V|)
+
+#+begin_src jupyter-python
+alpha = 1
+cond_prob = pd.DataFrame(index=vocabulary, columns=classes, dtype=float)
+for c in classes:
+    cond_prob[c] = (word_counts[c] + alpha) / (total_words[c] + alpha * V)
+
+table = pd.DataFrame(index=vocabulary)
+for c in classes:
+    table[f"P(w|{c})"] = [
+        f"({word_counts.loc[w, c]}+1)/({total_words[c]}+{V}) = {cond_prob.loc[w, c]:.4f}"
+        for w in vocabulary
+    ]
+print(table.to_string())
+print()
+print("Column sums:", {c: round(float(cond_prob[c].sum()), 4) for c in classes})
+#+end_src
+
+#+RESULTS:
+#+begin_example
+                      P(w|Sports)          P(w|Politics)
+election    (0+1)/(9+11) = 0.0500  (2+1)/(9+11) = 0.1500
+game        (1+1)/(9+11) = 0.1000  (0+1)/(9+11) = 0.0500
+government  (0+1)/(9+11) = 0.0500  (2+1)/(9+11) = 0.1500
+law         (0+1)/(9+11) = 0.0500  (2+1)/(9+11) = 0.1500
+match       (2+1)/(9+11) = 0.1500  (0+1)/(9+11) = 0.0500
+passes      (0+1)/(9+11) = 0.0500  (1+1)/(9+11) = 0.1000
+player      (1+1)/(9+11) = 0.1000  (0+1)/(9+11) = 0.0500
+plays       (1+1)/(9+11) = 0.1000  (0+1)/(9+11) = 0.0500
+policy      (0+1)/(9+11) = 0.0500  (1+1)/(9+11) = 0.1000
+team        (2+1)/(9+11) = 0.1500  (0+1)/(9+11) = 0.0500
+wins        (2+1)/(9+11) = 0.1500  (1+1)/(9+11) = 0.1000
+
+Column sums: {'Sports': 1.0, 'Politics': 1.0}
+#+end_example
+
+#+begin_src jupyter-python
+fig, ax = plt.subplots(figsize=(4, 5))
+im = ax.imshow(cond_prob.values, cmap="Blues", aspect="auto")
+ax.set_xticks(range(len(classes)), classes)
+ax.set_yticks(range(V), vocabulary)
+for i in range(V):
+    for j in range(len(classes)):
+        v = cond_prob.values[i, j]
+        ax.text(j, i, f"{v:.2f}", ha="center", va="center",
+                color="white" if v > 0.12 else "black")
+ax.set_title("P(word | class)")
+fig.colorbar(im)
+plt.tight_layout()
+plt.show()
+#+end_src
+
+#+RESULTS:
+[[file:./.ob-jupyter/4fabc5177a15d65ae00a092096d014cf628ac246.png]]
+
+* 8. Test document representation
+
+#+begin_src jupyter-python
+test_tokens = preprocess(test_text)
+test_vector = pd.Series(count_vector(test_tokens, vocabulary), index=vocabulary)
+unseen = [t for t in test_tokens if t not in vocabulary]
+
+print("Test tokens:", test_tokens)
+print("Unseen words (ignored):", unseen if unseen else "None")
+print()
+print(test_vector.to_frame("Frequency").T.to_string(index=False))
+#+end_src
+
+#+RESULTS:
+: Test tokens: ['team', 'wins', 'game']
+: Unseen words (ignored): None
+: 
+:  election  game  government  law  match  passes  player  plays  policy  team  wins
+:         0     1           0    0      0       0       0      0       0     1     1
+
+* 9. Posterior scores and predicted class
+
+score(c) = P(c) × Π P(w | c)^count(w)
+
+#+begin_src jupyter-python
+def classify(text):
+    vector = count_vector(preprocess(text), vocabulary)
+    scores = {}
+    for c in classes:
+        score = priors[c]
+        for w, n in zip(vocabulary, vector):
+            score *= cond_prob.loc[w, c] ** n
+        scores[c] = score
+    return scores, max(scores, key=scores.get)
+
+scores, prediction = classify(test_text)
+total = sum(scores.values())
+
+for c in classes:
+    terms = " × ".join(
+        f"{cond_prob.loc[w, c]:.2f}" for w in vocabulary for _ in range(test_vector[w])
+    )
+    print(f"Score({c}) = {priors[c]:.2f} × {terms} = {scores[c]:.6f}")
+print()
+for c in classes:
+    print(f"Normalized P({c} | test) = {scores[c] / total:.4f}")
+print()
+print("Predicted class:", prediction)
+#+end_src
+
+#+RESULTS:
+: Score(Sports) = 0.50 × 0.10 × 0.15 × 0.15 = 0.001125
+: Score(Politics) = 0.50 × 0.05 × 0.05 × 0.10 = 0.000125
+: 
+: Normalized P(Sports | test) = 0.9000
+: Normalized P(Politics | test) = 0.1000
+: 
+: Predicted class: Sports
+
+#+begin_src jupyter-python
+fig, ax = plt.subplots(figsize=(5, 3.5))
+bars = ax.bar(classes, [scores[c] for c in classes], color=["tab:blue", "tab:red"])
+ax.bar_label(bars, fmt="%.6f")
+ax.set_ylim(0, max(scores.values()) * 1.15)
+ax.set_title(f"Posterior Scores for '{test_text}'")
+ax.set_ylabel("Score")
+plt.tight_layout()
+plt.show()
+#+end_src
+
+#+RESULTS:
+[[file:./.ob-jupyter/ac6c7f2f328b33b29c8fcbea072a557013350e21.png]]
+
+* 10. Repeated and unseen words
+
+#+begin_src jupyter-python
+for text in ["Team, team wins the match!", "new election law"]:
+    s, p = classify(text)
+    print(f"Text: {text}")
+    print("Tokens:", preprocess(text))
+    print("Unseen words (ignored):", [t for t in preprocess(text) if t not in vocabulary] or "None")
+    print("Scores:", {c: f"{s[c]:.8f}" for c in classes}, "->", p)
+    print()
+#+end_src
+
+#+RESULTS:
+: Text: Team, team wins the match!
+: Tokens: ['team', 'team', 'wins', 'match']
+: Unseen words (ignored): None
+: Scores: {'Sports': '0.00025312', 'Politics': '0.00000625'} -> Sports
+: 
+: Text: new election law
+: Tokens: ['new', 'election', 'law']
+: Unseen words (ignored): ['new']
+: Scores: {'Sports': '0.00125000', 'Politics': '0.01125000'} -> Politics
+: 

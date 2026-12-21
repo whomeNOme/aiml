@@ -1,0 +1,129 @@
+<h2>Logistic regression by gradient descent</h2>
+<p><strong>Exam goal:</strong> learn a binary classifier with three features, predict labels, and measure how the same test set responds when we train on more examples.</p>
+<p>In this binary task the label is 0 or 1. As in <a href="lab-2.html">Lab 2</a>, form a linear score \(z=w^Tx+b\). It can be any real number, so it is not a probability. The sigmoid \(p=\sigma(z)=1/(1+e^{-z})\) turns it into a probability for class 1; \(z=0\) gives \(p=0.5\). We predict 1 at or above 0.5, otherwise 0. The probabilities are curved functions of the score, but the decision boundary is the plane \(w^Tx+b=0\).</p>
+<h3>1–2. Generate three features and reserve a holdout</h3>
+<p>Use scikit-learn only to generate and split observations, not to fit the model. Each feature row stays paired with its label. Stratifying the split keeps class proportions similar in train and test; this fixes the holdout before any fitting.</p>
+@@code
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+
+# Binary labels: 0 or 1. Three informative features.
+X, y = make_classification(n_samples=1000, n_features=3, n_informative=3,
+                           n_redundant=0, n_clusters_per_class=1,
+                           class_sep=1.2, flip_y=0.04, random_state=7)
+# stratify=y keeps the same class mix in train and test.
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, stratify=y, random_state=42
+)
+n = X_train.shape[0]
+print(f'Train: {X_train.shape}; test: {X_test.shape}; n = {n}')
+print('Train class counts [0, 1]:', np.bincount(y_train))
+print('Test class counts  [0, 1]:', np.bincount(y_test))
+@@end
+<h3>3–4. Derive the loss and fit with NumPy</h3>
+<p>When \(y=1\), we want high \(p\), so penalize with \(-\log p\). When \(y=0\), the correct-class probability is \(1-p\), so penalize with \(-\log(1-p)\). Combining the two cases gives binary cross-entropy (BCE):</p>
+\[\ell=-[y\log p+(1-y)\log(1-p)].\]
+<p>For \(y=1\), a confident wrong prediction \(p=0.1\) costs about 2.30; \(p=0.9\) costs about 0.11. BCE lets confidence matter even if two predictions produce the same label.</p>
+<details><summary>Derive the one term that drives the update</summary>
+<p>Differentiating BCE gives \(\partial\ell/\partial p=(p-y)/(p(1-p))\). Differentiating the sigmoid gives \(dp/dz=p(1-p)\). By the chain rule these factors cancel: \(d\ell/dz=p-y\). Each weight moves the score at rate \(x_j\); the bias moves it at rate 1. For a batch of \(m\) examples, the mean gradients are \(X^T(p-y)/m\) and \(\operatorname{mean}(p-y)\). If \(p=0.1, y=1, x_j=2\), that row contributes \(-1.8\) before averaging, so subtracting the gradient would increase that weight.</p>
+<p>In code, compute BCE directly from scores: for class 1, use \(\log(1+e^{-z})\); for class 0, use \(\log(1+e^z)\). <code>logaddexp</code> evaluates those expressions without overflow or taking the log of a rounded zero probability.</p>
+</details>
+<p>Standardize each feature using only the rows passed to the current fit. Start the weights and bias at zero, then subtract learning rate times the mean gradient. Both updates use the same residual vector from the current step.</p>
+@@code
+def sigmoid(z):
+    # 1 / (1 + exp(-z)), written to avoid overflow for large |z|.
+    return np.exp(-np.logaddexp(0.0, -z))
+
+def bce(y, z):
+    # Binary cross-entropy from raw scores; numerically stable log(1 + exp(...)).
+    return np.logaddexp(0.0, (1 - 2 * y) * z).mean()
+
+def fit_logistic(X, y, rate=0.2, steps=2500):
+    m, features = X.shape
+    mean, scale = X.mean(axis=0), X.std(axis=0)
+    scale[scale == 0] = 1.0  # A constant feature centers to zero.
+    A = (X - mean) / scale
+    w, b = np.zeros(features), 0.0
+    for _ in range(steps):
+        # For sigmoid + BCE, the gradient of the loss is simply (p - y).
+        residual = sigmoid(A @ w + b) - y
+        w -= rate * (A.T @ residual / m)  # Average over m training rows.
+        b -= rate * residual.mean()
+    return mean, scale, w, b
+
+def scores(X, model):
+    # Apply the training normalization before computing the linear score.
+    mean, scale, w, b = model
+    return ((X - mean) / scale) @ w + b
+
+model = fit_logistic(X_train, y_train)
+z_train = scores(X_train, model)
+print('Weights (standardized feature basis):', model[2])
+print(f'Bias: {model[3]:+.4f}')
+print(f'Train BCE: {np.log(2):.4f} at initialization -> {bce(y_train, z_train):.4f} after GD')
+@@end
+<p><strong>Checkpoint:</strong> the initial score is zero for every row, so the initial probability is 0.5 and either label costs \(\log 2\). Check that the fitted BCE is lower; lower BCE does not guarantee a higher thresholded accuracy.</p>
+<h3>5–7. Predict and count what was right</h3>
+<p>Take class 1 as positive. True positives (TP) are correctly flagged positives; false positives (FP) are false alarms; false negatives (FN) are misses; true negatives (TN) are correctly rejected negatives. Accuracy counts every correct label. Precision asks how many flags were right; recall asks how many actual positives got flagged. F-score here means \(F_1\): the harmonic mean of precision and recall, which is low when either is low. A zero denominator reports 0 for that metric.</p>
+@@code
+def predict(X, model, threshold=0.5):
+    # Turn probabilities into 0/1 labels at the chosen threshold.
+    return (sigmoid(scores(X, model)) >= threshold).astype(int)
+
+def binary_metrics(y, pred):
+    # Treat class 1 as positive; build the four outcome counts.
+    positive, flagged = y == 1, pred == 1
+    tp = np.count_nonzero(positive & flagged)
+    fp = np.count_nonzero(~positive & flagged)
+    fn = np.count_nonzero(positive & ~flagged)
+    tn = np.count_nonzero(~positive & ~flagged)
+    # Guard undefined fractions (no predicted positives / no actual positives).
+    precision = tp / (tp + fp) if tp + fp else 0.0
+    recall = tp / (tp + fn) if tp + fn else 0.0
+    f1 = 2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else 0.0
+    return (tp + tn) / y.size, precision, recall, f1, (tp, fp, fn, tn)
+
+train_pred = predict(X_train, model)
+test_pred = predict(X_test, model)
+accuracy, precision, recall, f1, counts = binary_metrics(y_test, test_pred)
+print('First five test labels:     ', y_test[:5])
+print('First five test predictions:', test_pred[:5])
+print(f'Train accuracy: {np.mean(train_pred == y_train):.3f}')
+print(f'Test accuracy={accuracy:.3f}, precision={precision:.3f}, '
+      f'recall={recall:.3f}, F1={f1:.3f}')
+print('Test counts (TP, FP, FN, TN):', counts)
+@@end
+<p><strong>Checkpoint:</strong> verify precision from the counts as \(TP/(TP+FP)\) and recall as \(TP/(TP+FN)\). If you swap the questions “of the predicted positives” and “of the actual positives,” you swap the denominators.</p>
+<h3>8. Plot relative training size versus holdout F1</h3>
+<p>Here \(n=800\) is the entire training pool, not 1,000 and not 200. For each tenth, use the first \(m\) rows of the same seeded, shuffled training pool, with labels sliced identically. The subsets are nested: going from 80 to 160 adds 80 rows rather than replacing the first 80. Every fit starts from zero, computes its own training-only normalization, and predicts the exact same 200 holdout rows. The denominator in the gradient is the <em>current</em> \(m\).</p>
+@@code
+# 10%, 20%, ..., 100% of training rows; keep the same test set each time.
+sizes = np.arange(1, 11) * n // 10
+f1_values = []
+print(f'{"% of n":>6} {"Rows":>5} {"Class 1":>8} {"Test F1":>8}')
+for tenth, m in enumerate(sizes, start=1):
+    # Fit on a nested prefix; reuse the full model at 100%.
+    subset_model = model if m == n else fit_logistic(X_train[:m], y_train[:m])
+    labels = predict(X_test, subset_model)
+    _, _, _, score, _ = binary_metrics(y_test, labels)
+    f1_values.append(score)
+    print(f'{10 * tenth:6d} {m:5d} {y_train[:m].sum():8d} {score:8.3f}')
+
+fig, ax = plt.subplots(figsize=(7, 3.5))
+ax.plot(sizes, f1_values, 'o-', label='Same 200 test rows')
+ax.set(xlabel='Number of training examples (m)', ylabel='Test F1',
+       xticks=sizes, title='Training size versus holdout F1')
+ax.legend()
+fig.tight_layout()
+plt.show()
+@@end
+<p><strong>Read the curve:</strong> the last point must match the full-training F1 above. The curve need not rise on every step: more rows change the fitted boundary, and even one changed test label can move F1. This is one split and one nested sample sequence; it does not establish an optimal sample size. For tuning, use a validation set or cross-validation and keep the final test set untouched.</p>
+<details><summary>Practical viva and changed-input drill</summary>
+<ul>
+<li><strong>Why not put rounded labels in the loss?</strong> Thresholding is flat on either side of the cutoff and discontinuous at it. Train on probabilities via BCE; threshold only to produce labels.</li>
+<li><strong>What if the model predicts only 0?</strong> There are no predicted positives; precision is defined as 0 here. If there are actual positives, recall and F1 are 0 even if accuracy looks good.</li>
+<li><strong>Change the threshold:</strong> try <code>predict(X_test, model, threshold=0.7)</code> in the evaluation cell. Before running, predict how FP and FN can change. Higher thresholds cannot add positive predictions: FP cannot increase, FN cannot decrease, and F1 can move either way. Choose thresholds on validation data in real work.</li>
+</ul>
+</details>
